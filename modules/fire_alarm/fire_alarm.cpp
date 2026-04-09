@@ -16,7 +16,7 @@
 
 //=====[Declaration of private defines]========================================
 
-#define TEMPERATURE_C_LIMIT_ALARM               50.0
+#define TEMPERATURE_C_LIMIT_ALARM               70.0
 #define STROBE_TIME_GAS               1000
 #define STROBE_TIME_OVER_TEMP          500
 #define STROBE_TIME_GAS_AND_OVER_TEMP  100
@@ -37,6 +37,8 @@ static bool gasDetected                  = OFF;
 static bool overTemperatureDetected      = OFF;
 static bool gasDetectorState             = OFF;
 static bool overTemperatureDetectorState = OFF;
+
+static bool alarmManualOff = false;
 
 //=====[Declarations (prototypes) of private functions]========================
 
@@ -92,26 +94,24 @@ static void fireAlarmActivationUpdate()
     temperatureSensorUpdate();
     gasSensorUpdate();
 
-    overTemperatureDetectorState = temperatureSensorReadCelsius() > 
-                                   TEMPERATURE_C_LIMIT_ALARM;
-
-    if ( overTemperatureDetectorState ) {
-        overTemperatureDetected = ON;
-        sirenStateWrite(ON);
-        strobeLightStateWrite(ON);
-    }
-
+    // current real-time state of the sensors
+    overTemperatureDetectorState = temperatureSensorReadCelsius() > TEMPERATURE_C_LIMIT_ALARM;
     gasDetectorState = !gasSensorRead();
 
-    if ( gasDetectorState ) {
-        gasDetected = ON;
-        sirenStateWrite(ON);
-        strobeLightStateWrite(ON);
+    // if danger is gone, allow the alarm to trigger again next time
+    if ( !overTemperatureDetectorState && !gasDetectorState && !alarmTestButton ) {
+        alarmManualOff = false;
     }
-    
-    if( alarmTestButton ) {             
-        overTemperatureDetected = ON;
-        gasDetected = ON;
+
+    if ( (overTemperatureDetectorState || gasDetectorState || alarmTestButton) && !alarmManualOff ) {
+        
+        if ( overTemperatureDetectorState ) overTemperatureDetected = ON;
+        if ( gasDetectorState )            gasDetected = ON;
+        if ( alarmTestButton ) {
+            overTemperatureDetected = ON;
+            gasDetected = ON;
+        }
+
         sirenStateWrite(ON);
         strobeLightStateWrite(ON);
     }
@@ -132,7 +132,8 @@ static void fireAlarmDeactivate()
     sirenStateWrite(OFF);
     strobeLightStateWrite(OFF);
     overTemperatureDetected = OFF;
-    gasDetected             = OFF;    
+    gasDetected             = OFF;  
+    alarmManualOff          = true;  
 }
 
 static int fireAlarmStrobeTime()
