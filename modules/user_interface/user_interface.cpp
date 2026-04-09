@@ -17,7 +17,8 @@
 
 //=====[Declaration of private defines]========================================
 
-#define DISPLAY_REFRESH_TIME_MS 1000
+#define MINUTE_REFRESH_TIME_MS 60000
+#define DISPLAY_TIME_MS 5000  // for how long the temp and gas and alarm status is shown for 
 
 //=====[Declaration of private data types]=====================================
 
@@ -39,6 +40,12 @@ static bool systemBlockedState = OFF;
 
 static bool codeComplete = false;
 static int numberOfCodeChars = 0;
+
+static int MinuteTimer = 0;
+static bool isAlarmDisplayed = false;
+
+static int line3DisplayTimer = 0;
+static int alarmDisplayTimer = 0;
 
 //=====[Declarations (prototypes) of private functions]========================
 
@@ -103,25 +110,48 @@ static void userInterfaceMatrixKeypadUpdate()
 {
     static int numberOfHashKeyReleased = 0;
     char keyReleased = matrixKeypadUpdate();
+    char tempString[20];
 
     if( keyReleased != '\0' ) {
 
-        if( sirenStateRead() && !systemBlockedStateRead() ) {
-            if( !incorrectCodeStateRead() ) {
-                codeSequenceFromUserInterface[numberOfCodeChars] = keyReleased;
-                numberOfCodeChars++;
-                if ( numberOfCodeChars >= CODE_NUMBER_OF_KEYS ) {
-                    codeComplete = true;
-                    numberOfCodeChars = 0;
-                }
+        if ( keyReleased == '4' ) {
+            displayCharPositionWrite( 0, 2 ); // put on line 3
+            if ( gasDetectorStateRead() ) {
+                displayStringWrite( "Gas Det: WARNING   " );
             } else {
-                if( keyReleased == '#' ) {
-                    numberOfHashKeyReleased++;
-                    if( numberOfHashKeyReleased >= 2 ) {
-                        numberOfHashKeyReleased = 0;
+                displayStringWrite( "Gas Det: NORMAL    " );
+            }
+            line3DisplayTimer = DISPLAY_TIME_MS; // only for 5 secs
+        } 
+        else if ( keyReleased == '5' ) {
+            displayCharPositionWrite( 0, 2 ); // put on line 3 as well
+            float currentTemp = temperatureSensorReadCelsius();
+            if ( overTemperatureDetectorStateRead() ) {
+                sprintf(tempString, "Temp:%.0fC WARNING", currentTemp);
+            } else {
+                sprintf(tempString, "Temp:%.0fC NORMAL ", currentTemp);
+            }
+            displayStringWrite( tempString );
+            line3DisplayTimer = DISPLAY_TIME_MS;
+        }
+        else {
+            if( sirenStateRead() && !systemBlockedStateRead() ) {
+                if( !incorrectCodeStateRead() ) {
+                    codeSequenceFromUserInterface[numberOfCodeChars] = keyReleased;
+                    numberOfCodeChars++;
+                    if ( numberOfCodeChars >= CODE_NUMBER_OF_KEYS ) {
+                        codeComplete = true;
                         numberOfCodeChars = 0;
-                        codeComplete = false;
-                        incorrectCodeState = OFF;
+                    }
+                } else {
+                    if( keyReleased == '#' ) {
+                        numberOfHashKeyReleased++;
+                        if( numberOfHashKeyReleased >= 2 ) {
+                            numberOfHashKeyReleased = 0;
+                            numberOfCodeChars = 0;
+                            codeComplete = false;
+                            incorrectCodeState = OFF;
+                        }
                     }
                 }
             }
@@ -133,52 +163,65 @@ static void userInterfaceDisplayInit()
 {
     displayInit( DISPLAY_CONNECTION_I2C_PCF8574_IO_EXPANDER );
      
-    displayCharPositionWrite ( 0,0 );
-    displayStringWrite( "Temperature:" );
-
+displayCharPositionWrite ( 0,0 );
+    displayStringWrite( "Enter 5-digit Code " );
     displayCharPositionWrite ( 0,1 );
-    displayStringWrite( "Gas:" );
-    
-    displayCharPositionWrite ( 0,2 );
-    displayStringWrite( "Alarm:" );
+    displayStringWrite( "to Deactivate Alarm" );
 }
 
 static void userInterfaceDisplayUpdate()
 {
-    static int accumulatedDisplayTime = 0;
-    char temperatureString[3] = "";
-    
-    if( accumulatedDisplayTime >=
-        DISPLAY_REFRESH_TIME_MS ) {
+// warning message trigger
+    bool currentDanger = sirenStateRead();    
+    if ( currentDanger && !isAlarmDisplayed ) {
+        // warning message
+        displayCharPositionWrite ( 0,0 );
+        displayStringWrite( "WARNING: DANGER!   " );
+        displayCharPositionWrite ( 0,1 );
+        displayStringWrite( "Enter Code to deac " );
+        isAlarmDisplayed = true;
+    } else if ( !currentDanger && isAlarmDisplayed ) {
+        displayCharPositionWrite ( 0,0 );
+        displayStringWrite( "Enter 5-digit Code " );
+        displayCharPositionWrite ( 0,1 );
+        displayStringWrite( "to Deactivate Alarm" );
+        isAlarmDisplayed = false;
+    }
 
-        accumulatedDisplayTime = 0;
-
-        sprintf(temperatureString, "%.0f", temperatureSensorReadCelsius());
-        displayCharPositionWrite ( 12,0 );
-        displayStringWrite( temperatureString );
-        displayCharPositionWrite ( 14,0 );
-        displayStringWrite( "'C" );
-
-        displayCharPositionWrite ( 4,1 );
-
-        if ( gasDetectorStateRead() ) {
-            displayStringWrite( "Detected    " );
-        } else {
-            displayStringWrite( "Not Detected" );
+    // clear gas or temp after 5 secs
+    if ( line3DisplayTimer > 0 ) {
+        line3DisplayTimer = line3DisplayTimer - SYSTEM_TIME_INCREMENT_MS;
+        if ( line3DisplayTimer <= 0 ) {
+            displayCharPositionWrite( 0, 2 );
+            displayStringWrite( "                    " ); // clear line 3 after 5 secs
         }
+    }
 
-        displayCharPositionWrite ( 6,2 );
+    // clear alarm display status after 5 secs
+    if ( alarmDisplayTimer > 0 ) {
+        alarmDisplayTimer = alarmDisplayTimer - SYSTEM_TIME_INCREMENT_MS;
+        if ( alarmDisplayTimer <= 0 ) {
+            displayCharPositionWrite( 0, 3 );
+            displayStringWrite( "                    " ); // Blank out line 3 after time
+        }
+    }
+
+    // --- 1 Minute Interval Status ---
+    MinuteTimer = MinuteTimer + SYSTEM_TIME_INCREMENT_MS; 
+    
+    if( MinuteTimer >= MINUTE_REFRESH_TIME_MS ) {
+        MinuteTimer = 0; // Reset minute timer
+
+        displayCharPositionWrite ( 0,3 ); // Write to Line 4
         
         if ( sirenStateRead() ) {
-            displayStringWrite( "ON " );
+            displayStringWrite( "ALARM ON           " );
         } else {
-            displayStringWrite( "OFF" );
+            displayStringWrite( "ALARM OFF          " );
         }
-
-    } else {
-        accumulatedDisplayTime =
-            accumulatedDisplayTime + SYSTEM_TIME_INCREMENT_MS;        
-    } 
+        
+        alarmDisplayTimer = DISPLAY_TIME_MS; //clear message after 5 seconds
+    }
 }
 
 static void incorrectCodeIndicatorUpdate()
